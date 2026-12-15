@@ -1651,8 +1651,9 @@ node witness-done/SEED/sp-tools/sp-retrieve.mjs --query "JWT auth middleware" --
 Verifier: отдельная сессия `--role verifier`, затем `sp oracles seal` и при необходимости
 `sp challenge seal`. Состояние — в `.sp/session.json` (книгоучёт вне `OUTPUT/`, не коммитится).
 
-**Пол `depth_floor` и STOP.** `depth_floor = max(threshold_i)` по включённым компонентам плюс
-поправка профиля: `web-app` −0.15, `custom` −0.10 (`data-platform` и `agent-harness` — без снижения).
+**Пол и STOP.** База `depth_floor = max(threshold_i)` по включённым компонентам; после поправки
+профиля (`web-app` −0.15, `custom` −0.10) в каноне это **`effective_floor`** — то же число,
+что в выводе `sp status` / `sp next --json` под именем `depth_floor`.
 `sp status` и `sp next --json` печатают `assurance_depth`, `depth_floor` и при необходимости
 `stop_next: yes`: для заданий `L2/L3` с актом `schema_version ≥ 2`, если depth — число и
 **строго ниже** пола. `unknown` маршрут не блокирует. Важно: при `solo_mode` или слабом mutation
@@ -1867,7 +1868,7 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --change <id> --gate change
 | Команда | Аргументы | Что делает | Код |
 |---------|-----------|-----------|-----|
 | `./run.sh` | нет | Находит свой корень, печатает раскладку (`ROOT`, проект, `OUTPUT/`) и маршрут первого шага. Ничего не меняет и ничего не пишет | `0` |
-| `./validate.sh` | нет; переменная `SP_SKIP_SELFTEST=1` отключает внутренний selftest | Проверка целостности **канона**: структура, шаблоны, CLI, единственность `ORCHESTRATOR.md`, чистота поставки, наличие протокола входа, синхронность адаптеров. Запускает `selftest.sh` | `0` / `1` |
+| `./validate.sh` | нет; переменная `SP_SKIP_SELFTEST=1` отключает внутренний selftest | Проверка целостности **канона**: структура, шаблоны, CLI, `verify-gates/registry.mjs` ≡ dispatch, модули Assurance Plane, маркеры и прогон `SELFTEST_ASSURANCE_PLANE`, единственность `ORCHESTRATOR.md`, протокол входа, адаптеры, полнота README §11. Запускает `selftest.sh` | `0` / `1` |
 | `bash SEED/sp-tools/selftest.sh` | нет | Самопроверка `sp` на одноразовых фикстурах во `/tmp`: классификация входа, код `3`, правила и адаптеры, `doctor`, `update`, режим канона, полный цикл. Репозиторий не трогает | `0` / `1` |
 | `SP_SKIP_SELFTEST=1 ./validate.sh` | переменная окружения, не флаг | То же, но без прогона selftest (быстрая проверка при правке документации) | `0` / `1` |
 
@@ -2613,7 +2614,8 @@ sp next --json
 # session / oracles / challenge — assurance plane (builder до кода, verifier seals).
 sp session start --d D01 --role builder [--model <id>]
 sp oracles seal --d D01
-sp challenge seal --d D01
+# challenge: outcome/ref через WD_CHALLENGE_OUTCOME и WD_CHALLENGE_REF (см. USAGE.md).
+env WD_CHALLENGE_OUTCOME=pass WD_CHALLENGE_REF=witness-done/OUTPUT/security/vc.md sp challenge seal --d D01
 
 # decide — дописать решение DEC-### в journal/decisions/ ДО кода.
 #   "…"            — что решили и почему, утвердительно (обязателен)
@@ -2668,8 +2670,9 @@ sp feedback --lite
 ### 11.6 Гейты канона и обслуживание фабрики
 
 ```bash
-# validate.sh — целостность КАНОНА: структура, шаблоны, CLI, единственность ORCHESTRATOR.md,
-#               чистота поставки, протокол входа, адаптеры, полнота §11.
+# validate.sh — целостность КАНОНА: структура, шаблоны, CLI, verify-gates ≡ sp-verify,
+#               модули Assurance Plane, selftest (в т.ч. SELFTEST_ASSURANCE_PLANE),
+#               ORCHESTRATOR.md, протокол входа, адаптеры, полнота §11.
 #               Аргументов нет; внутри запускает selftest. Финал — RESULT: PASS.
 ./validate.sh
 

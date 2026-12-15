@@ -28,9 +28,9 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --help
 | `status [--json]` | MODE, `last_completed_step`, профиль, активные changes, assurance (`tax_pass`, `assurance_depth`, `depth_floor`, `stop_next`) |
 | `session start --d Dxx --role builder\|verifier [--model id]` | Сессия агента (DEC-041 builder); пишется в `.sp/session.json` |
 | `oracles seal --d Dxx` | `evidence/Dxx.oracles.json` + producer verifier (DEC-042) |
-| `challenge seal --d Dxx` | `evidence/Dxx.challenge.json` (outcome через env `WD_CHALLENGE_*`) |
+| `challenge seal --d Dxx` | `evidence/Dxx.challenge.json`; `WD_CHALLENGE_OUTCOME` (`pass` \| `axx_too_weak`, иначе `axx_too_weak`), `WD_CHALLENGE_REF` (путь к контрпримеру) |
 | `intake "<запрос>" [--kind …] [--source chat\|issue\|doc]` | Создать `journal/intake/<YYYYMMDD-HHMM>-<slug>.md`: запрос цитатой, снимок состояния, классификация с обоснованием, `next:`. `--kind task` дополнительно пишет `<ID>-packet.md` из `TEMPLATES/spec-packet.md` |
-| `next [--json]` | Маршрут или `stop_next: yes` при `assurance_depth < depth_floor` (L2/L3, schema≥2) |
+| `next [--json]` | Маршрут или `stop_next: yes` при `assurance_depth < depth_floor` (L2/L3, schema≥2); `depth_floor` в выводе — уже с поправкой профиля (канон: `effective_floor`) |
 | `decide "<решение>" [--intake id] [--adr ADR-000N]` | Создать `journal/decisions/DEC-###-<slug>.md` (один файл — одно решение), пересобрать индекс и связать с записью входа |
 | `close <intake-id> --ref <change-id\|Dxx\|DEC-###>` | Закрыть запись входа ссылкой на артефакт: для `DEC-###` запись должна существовать **и быть заполненной** |
 | `journal [--init] [--index] [--check [--strict]] [--list] [--limit N] [--migrate]` | Журнал проекта `journal/`: создать, пересобрать оглавление, проверить (дубли `DEC`, битые ссылки, дрейф индекса), показать, перенести старый журнал из `OUTPUT/` |
@@ -70,6 +70,8 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --help
 | `--d` | `session`, `oracles`, `challenge` | Задание D для сессии/seal |
 | `--role` | `session start` | `builder` \| `verifier` |
 | `--model` | `session start` | Модель в session sidecar |
+| `WD_CHALLENGE_OUTCOME` | `challenge seal` | `pass` \| `axx_too_weak` (по умолчанию `axx_too_weak`) |
+| `WD_CHALLENGE_REF` | `challenge seal` | Путь к артефакту контрпримера для sidecar |
 | `--strict` | `doctor` | Предупреждения считать провалом (режим CI) |
 | `--staged` | `doctor` | Проверять только файлы в индексе git (режим pre-commit) |
 | `--offline` | `update` | Только кэш, без сети |
@@ -82,8 +84,12 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --help
 Самопроверка CLI на одноразовых фикстурах (не трогает проект):
 
 ```bash
-bash SEED/sp-tools/selftest.sh   # SELFTEST: PASS
+bash SEED/sp-tools/selftest.sh   # SELFTEST: PASS; блок SELFTEST_ASSURANCE_PLANE (mutation, seals, гейты)
 ```
+
+`./validate.sh` дополнительно проверяет: реестр `verify-gates/registry.mjs` ≡ dispatch в
+`sp-verify.mjs`, наличие модулей Assurance Plane, маркеры в `selftest.sh` и прогон assurance-блока
+в логе selftest (`OK selftest Assurance Plane: …`).
 
 ### sp update — проверка обновлений фабрики
 
@@ -231,8 +237,21 @@ sp doctor --strict             # гейт входа; --strict = предупр�
 | `--gate spec-packet` | Минимальная полнота `journal/intake/<ID>-packet.md`: цель, non-goals, ≥3 критерия, evidence |
 | `--intake <ID>` | Какой пакет проверять (`--gate spec-packet`) |
 | `--verify-evidence <путь>` | Независимая проверка одного акта: `evidence_hash` + `code_hash` против текущего дерева; транскрипт создателя не нужен. `0`/`2` |
+| `--gate mutation [--d Dxx]` | Mutation score (recipe `mutation` в verify-commands, `## MUTATION_TARGET` в D); sidecar `Dxx.mutation.json` |
+| `--gate acceptance-challenge [--d Dxx]` | Sidecar `Dxx.challenge.json` и outcome verifier |
+| `--gate independent [--d Dxx]` | Независимость: VC, сессии builder/verifier, oracles/challenge seals |
+| `--gate properties [--d Dxx]` | Связь `## PROPERTIES` ↔ тесты (`@property Pxx.k`) |
+| `--gate runtime-monitors [--d Dxx]` | `Dxx.monitor-trace.json`, уровень `L3` |
+| `--gate assurance [--d Dxx]` | Без `--d` — `OUTPUT/assurance/ASSURANCE-release.json` по `done`; с `--d` — depth по одному акту |
+| `--gate semantic-judge --d Dxx` | Опциональная recipe `semantic-judge` в verify-commands; без recipe — skip |
+
+При `MANIFEST.assurance.enabled` компоненты по `enabled_components` вшиты в `--gate pre_ci`;
+акты `schema_version: 2`, `fit.assurance`. Канон: `catalogs/verification-tax.md` (§ Assurance Plane),
+README §7.11.
 
 Evidence: `OUTPUT/evidence/Dxx.json`, `OUTPUT/evidence/CHANGE-<id>.json`, `RELEASE.json`,
+`OUTPUT/evidence/Dxx.mutation.json`, `Dxx.oracles.json`, `Dxx.challenge.json`, `Dxx.monitor-trace.json`,
+`OUTPUT/assurance/ASSURANCE-release.json`,
 `SELF_AUDIT.json`, `BASELINE.json`, `EVIDENCE_SYNC.json`, `prompt-quality-batch-N.json`.
 
 **Acceptance contract**

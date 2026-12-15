@@ -269,7 +269,7 @@ function help() {
   sp.mjs status [--json]
   sp.mjs session start --d Dxx --role builder|verifier [--model <id>]
   sp.mjs oracles seal --d Dxx
-  sp.mjs challenge seal --d Dxx --outcome axx_too_weak|pass --counterexample-ref <path>
+  sp.mjs challenge seal --d Dxx   # outcome/ref: env WD_CHALLENGE_OUTCOME, WD_CHALLENGE_REF
   sp.mjs intake "<запрос дословно>" [--kind new|question|change|task|bugfix] [--source chat|issue|doc]
   sp.mjs next [--json]
   sp.mjs decide "<решение>" [--intake <id>] [--adr ADR-000N]
@@ -1043,7 +1043,7 @@ function cmdOracles(args, outRoot) {
 
 function cmdChallenge(args, outRoot) {
   if (args.text[0] !== 'seal') {
-    console.error('Usage: sp challenge seal --d Dxx --outcome axx_too_weak|pass --counterexample-ref <path>');
+    console.error('Usage: sp challenge seal --d Dxx  (WD_CHALLENGE_OUTCOME=pass|axx_too_weak, WD_CHALLENGE_REF=<path>)');
     return 1;
   }
   const d = args.d;

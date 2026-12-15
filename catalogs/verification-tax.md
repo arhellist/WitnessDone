@@ -295,7 +295,21 @@ Go `func Test`, Java `@Test`, Rust `#[test]`, PHP `test*`, Ruby `it`, Elixir `te
 **1.33.0+:** + `challenge`, `independence`; VC (`verification_contract_ref`), `sp session start`, seals.  
 **Сессии:** `sp session start --role builder` (DEC-041) до кода; verifier/oracles/challenge — DEC-042.
 
-Канон STOP/solo: `depth_floor = max(thresholds)` — solo L2 может дать `tax_pass` и `stop_next: yes` одновременно.
+| Компонент | CLI / гейт | Sidecar / артефакт |
+|-----------|------------|-------------------|
+| mutation | в `pre_ci` или `--gate mutation` | `evidence/Dxx.mutation.json`; recipe `mutation` |
+| independence | `--gate independent` | VC, `.sp/session.json`, oracles/challenge |
+| challenge | `sp challenge seal`, `--gate acceptance-challenge` | `evidence/Dxx.challenge.json`; `WD_CHALLENGE_*` |
+| properties | `--gate properties` | `## PROPERTIES`, `@property` в тестах |
+| monitors | `--gate runtime-monitors` | `evidence/Dxx.monitor-trace.json`, L3 |
+| semantic-judge | `--gate semantic-judge --d Dxx` | recipe `semantic-judge` (опционально) |
+| сводка | `--gate assurance` | `OUTPUT/assurance/ASSURANCE-release.json` |
+
+Дефолт `enabled_components` по версии фабрики: `SEED/sp-tools/verify-gates/registry.mjs`
+(`DEFAULT_WD_ENABLED_COMPONENTS`). Самопроверка: `./validate.sh` (модули, реестр гейтов, блок
+`SELFTEST_ASSURANCE_PLANE` в `selftest.sh`).
+
+Канон STOP/solo: `depth_floor = max(thresholds)` — solo L2 может дать `tax_pass` и `stop_next: yes` одновременно. В `sp status` поле называется `depth_floor`, но число уже включает поправку профиля (см. `effective_floor` выше).
 
 ## Запреты
 

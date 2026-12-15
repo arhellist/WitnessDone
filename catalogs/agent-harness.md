@@ -30,13 +30,14 @@
 3. Открыть следующий D + его `CONTEXT_PACK` (validated)
 4. PRE-CHECK + FIT_CHECKS deps + HOW/INVARIANTS/ACCEPTANCE заполнены
 5. Реализовать только PRODUCES (+ тесты **по каждому `Axx.*`**)
-6. `sp-verify --d Dxx --gate pre_ci` (mutation и assurance — внутри pre_ci при `assurance.enabled`)
-7. При pass: проверить evidence — `fit.acceptance_ids` непустой (L1+), `ops_checked` для L2/L3; затем `done` + `evidence_ref`
-8. При fail: `needs_rework` — не `done`
-9. `sp status` / `sp next`: при `stop_next: yes` — усилить assurance, не начинать следующий D
-10. Если D закрыл `split_group` / wave — выполнить contour smoke (`catalogs/contour-smoke.md`)
-11. L3 money/quota — GATE human spot-check или targeted API-smoke
-12. Перед релизом: `sp-verify --gate pre_release` + полный product-smoke на staging
+6. Verifier (при `independence`/`challenge` в `enabled_components`): `sp session start --role verifier` → `sp oracles seal` → при необходимости `sp challenge seal` (DEC-042, `WD_CHALLENGE_*`)
+7. `sp-verify --d Dxx --gate pre_ci` (mutation и прочие компоненты assurance — внутри при `assurance.enabled`)
+8. При pass: проверить evidence — `fit.acceptance_ids` непустой (L1+), `ops_checked` для L2/L3; затем `done` + `evidence_ref`
+9. При fail: `needs_rework` — не `done`
+10. `sp status` / `sp next`: при `stop_next: yes` — усилить assurance, не начинать следующий D
+11. Если D закрыл `split_group` / wave — выполнить contour smoke (`catalogs/contour-smoke.md`)
+12. L3 money/quota — GATE human spot-check или targeted API-smoke
+13. Перед релизом: `sp-verify --gate pre_release` + product-smoke; при assurance — `sp-verify --gate assurance`
 
 ## Mistake → rule
 
