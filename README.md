@@ -183,6 +183,9 @@ Witness Done лечит не «качество текста», а **две ко
 | **Scope `unit/module/app/eco`** | Четыре разных вопроса приёмки, а не «где запускали» |
 | **Контур 1/2/3** | Точка приёмки: после задания → после группы → перед релизом |
 | **VerificationTax** | Обязательная доля доказательств, без которой работа не выполнена |
+| **`tax_pass`** | Все обязательные гейты для level задания прошли (логическое И) |
+| **`assurance_depth`** | Сила доказательств по включённым компонентам assurance: `min(score_i)`; отдельно от `tax_pass` |
+| **Assurance Plane** | Mutation, независимость verifier, challenge и др.: настраивается в `MANIFEST`, при `assurance.enabled` вшито в `pre_ci` |
 | **Decision lock** | Зафиксированные контракты меняются только через оформленную процедуру |
 | **SIZE_BUDGET** | Предел объёма задания; превышен — режем, а не «дотерпим» |
 | **Матрица покрытия** | Таблица «требование → метрика → задание», 0 пропусков |
@@ -353,7 +356,10 @@ witness-done/
 
 | Файл | Что доказывает | Когда появляется |
 |---|---|---|
-| `OUTPUT/evidence/Dxx.json` | приёмка **одного задания**: `acceptance_ids`, команды, коды возврата, `tax_pass` | после `sp-verify --d Dxx --gate pre_ci` |
+| `OUTPUT/evidence/Dxx.json` | приёмка **одного задания**: `acceptance_ids`, команды, `tax_pass`; при `assurance.enabled` — `schema_version: 2`, `fit.assurance` | после `sp-verify --d Dxx --gate pre_ci` |
+| `OUTPUT/evidence/Dxx.mutation.json` и др. | sidecar assurance (mutation, oracles, challenge…) | внутри `pre_ci` или отдельные гейты |
+| `OUTPUT/assurance/ASSURANCE-release.json` | агрегат `assurance_depth` по `done` | после `sp-verify --gate assurance` |
+| `.sp/session.json` | сессия builder/verifier (DEC-041/042) | после `sp session start` |
 | `OUTPUT/evidence/CHANGE-<id>.json` | приёмка **изменения**: дельта корректна, задачи закрыты, тесты прошли | после `sp-verify --change <id> --gate change` |
 | `OUTPUT/evidence/RELEASE.json` | приёмка **релиза**: расширенный набор проверок | перед выпуском |
 | `OUTPUT/evidence/BASELINE.json` | приёмка **базовой линии** R01 | после `--gate baseline` |
@@ -805,6 +811,9 @@ node witness-done/SEED/sp-tools/sp.mjs doctor --strict
   `tooling`, `evidence`, `rules`;
 - поля `MANIFEST`: режим, версия, дата, `PROJECT_ROOT`, `FACTORY_PATH`, профиль и отклонения,
   покрытие, волна, статусы шагов 00–10b **и** R00–R05;
+- блок **assurance** (шаблон `TEMPLATES/manifest.md`): `assurance.enabled`, `enabled_components`
+  (по умолчанию `["mutation"]`; расширение — только с `DEC-###`), `solo_mode`, `budget.*`,
+  `over_budget` (`warn` / `fail`);
 - запрет `OUTPUT/library/`: библиотека живёт только в глобальной `LIBRARY/`.
 
 **Проверка:** файл существует, поля заполнены, все шаги перечислены со статусами.
@@ -1150,23 +1159,25 @@ node witness-done/SEED/sp-tools/sp.mjs doctor --strict
 ### 6.6 Как задание исполняется (Harness Loop)
 
 ```
-прочитать CONTEXT_PACK
-  → прочитать HOW / INVARIANTS / ACCEPTANCE
-    → реализовать по шагам, не расширяя объём
-      → написать тесты, привязанные к Axx
-        → sp-verify --d Dxx --gate pre_ci  (линтер → типы → тесты)
-          → прочитать акт глазами
-            → progress.md: done только при tax_pass + всех Axx
+sp session start --d Dxx --role builder   (если assurance.enabled — до кода)
+  → прочитать CONTEXT_PACK
+    → прочитать HOW / INVARIANTS / ACCEPTANCE
+      → реализовать по шагам, не расширяя объём
+        → написать тесты, привязанные к Axx
+          → sp-verify --d Dxx --gate pre_ci  (линтер → типы → тесты; mutation внутри при assurance)
+            → sp status / sp next  (stop_next при низком assurance_depth)
+              → прочитать акт глазами
+                → progress.md: done только при tax_pass + всех Axx
 ```
 
-1. **Взять задачу:** следующий по порядку `OUTPUT/prompts/Dxx_….md`.
-2. **Код + тесты:** строго по стеку (`catalogs/stack-policy.md`), подробные комментарии на русском
+1. **Сессия builder** (при `assurance.enabled` в `MANIFEST`): `sp session start --d Dxx --role builder` **до кода** — см. `catalogs/agent-harness.md`, DEC-041.
+2. **Взять задачу:** следующий по порядку `OUTPUT/prompts/Dxx_….md`.
+3. **Код + тесты:** строго по стеку (`catalogs/stack-policy.md`), подробные комментарии на русском
    (`catalogs/code-comments.md`), тест на каждую фразу.
-3. **Верификация:** `node witness-done/SEED/sp-tools/sp-verify.mjs --d Dxx --gate pre_ci`.
-4. **Статус:** `done` только при коде возврата 0, `tax_pass: true` и непустом `acceptance_ids`
-   (для `L1+`), иначе `needs_rework`.
-5. **Стоп:** следующий D не начинается. «Доделаю потом» превращается в каскад из трёх задач на
-   непроверенном фундаменте.
+4. **Верификация:** `node witness-done/SEED/sp-tools/sp-verify.mjs --d Dxx --gate pre_ci` (mutation и остальные компоненты assurance — внутри, не отдельным актом после seal).
+5. **Статус:** `done` только при коде возврата 0, `tax_pass: true` и непустом `acceptance_ids`
+   (для `L1+`), иначе `needs_rework`. `tax_pass: true` **не отменяет** `stop_next` по `assurance_depth` — см. §7.11.
+6. **Стоп:** следующий D не начинается, пока `sp next` не дал маршрут без `stop_next: yes`.
 
 ---
 
@@ -1230,7 +1241,14 @@ CI — **второй** прогон unit-контура на чистой ма�
 
 | Гейт | Что проверяет | Когда |
 |---|---|---|
-| **`pre_ci`** | реализацию задания: `Axx` и их связь с тестами (`@acceptance`, утверждение, не skip, файл в `PRODUCES`), module/app/eco, наличие `PRODUCES`, линт/типы/тесты → `evidence/Dxx.json` | после каждого задания, **до** push |
+| **`pre_ci`** | реализацию задания: `Axx` и связь с тестами, module/app/eco, `PRODUCES`, линт/типы/тесты; при `assurance.enabled` — mutation и др. компоненты по `enabled_components` → `evidence/Dxx.json` (`schema_version: 2`) | после каждого задания, **до** push |
+| **`mutation`** | оценка mutation-testing (recipe в `OUTPUT/tooling/verify-commands.md`, секция `## MUTATION_TARGET` в D) | отдельно или внутри `pre_ci` |
+| **`acceptance-challenge`** | контрпример verifier: `axx_too_weak` / `defect_open` | assurance, `L2/L3` |
+| **`independent`** | тир независимости verifier (VC, сессии, oracles/challenge) | assurance, `L2/L3` |
+| **`properties`** | property-тесты из `## PROPERTIES` | assurance, `L2/L3` |
+| **`runtime-monitors`** | `Dxx.monitor-trace.json` | assurance, `L3` |
+| **`assurance`** | отчёт `OUTPUT/assurance/ASSURANCE-release.json` по `done` | перед релизом / аудит |
+| **`semantic-judge`** | опциональная эвристика остаточных фраз (recipe `semantic-judge`) | по настройке проекта |
 | **`acceptance`** (`--d Dxx` \| все) | связь фраз и тестов в строгом виде: текст фразы `Given/When/Then`, согласие `tests/test-plan-Dxx.md` с исходниками, нет висячих ссылок → `ACCEPTANCE.json` | после шага 09, в 10b и перед релизом |
 | **`d-prompt-quality`** (`--batch N`) | само задание: `HOW`, `INVARIANTS` 5–12, `ACCEPTANCE` по уровню, `SIZE_BUDGET` (`size_ok`, `produces_count` ≤6, `surfaces` ≤2, `delivery_slice`), `PRODUCES` ≤6, валидность `CONTEXT_PACK`, отсутствие ярлыков неполноты (`MVP`, `PoC`, «пока без…», `v1` как статус) → `prompt-quality-batch-N.json` | при написании заданий, на каждую пачку ≤5 |
 | **`baseline`** | R01: у каждого требования `MUST/SHALL` и ≥2 сценария (happy + negative/boundary) → `BASELINE.json` | после `R00`, перед `R02` |
@@ -1243,12 +1261,15 @@ CI — **второй** прогон unit-контура на чистой ма�
 **Почему гейтов несколько:** ошибка должна ловиться там, где возникла. Плохое задание дешевле
 переписать до реализации, чем после.
 
+Реестр имён гейтов в коде: `SEED/sp-tools/verify-gates/registry.mjs` (help `sp-verify` и `validate.sh` сверяются с ним).
+
 ### 7.4 Что внутри акта
 
 ```json
 {
+  "schema_version": 2,
   "d": "D03",
-  "level": "L1",
+  "level": "L2",
   "gate": "pre_ci",
   "scopes": {"unit": true, "module": true, "app": true, "eco": true},
   "fit": {
@@ -1257,7 +1278,14 @@ CI — **второй** прогон unit-контура на чистой ма�
     "depends_done": ["D01", "D02"],
     "conflicts_applied": [],
     "out_of_produces": [],
-    "produces": ["src/events/log.py", "tests/events/test_log.py"]
+    "produces": ["src/events/log.py", "tests/events/test_log.py"],
+    "assurance": {
+      "depth": 0.92,
+      "partial_components": ["mutation"],
+      "partial_label": "mutation only",
+      "mutation": {"ok": true, "score": 0.92, "threshold": 0.6, "report": "evidence/D03.mutation.json"},
+      "builder_session_id": "uuid"
+    }
   },
   "commands": [
     {"cmd": "npm run lint", "exit": 0},
@@ -1288,6 +1316,10 @@ CI — **второй** прогон unit-контура на чистой ма�
 | `producer` / `code_hash` | кто создал акт и **какой именно код** он подтверждает (`produces_digest`) |
 | `evidence_hash` | печать самого акта: тихая правка байтов ломает сверку |
 | `tax_pass` | итог: налог уплачен |
+| `schema_version` | `1` — классический акт без assurance; `2` — при `MANIFEST.assurance.enabled` |
+| `fit.assurance` | компоненты assurance, `depth`, `partial_*`; mutation обязателен для `L2/L3` при включённом assurance |
+
+Без `assurance.enabled` поле `schema_version` остаётся `1`, блок `fit.assurance` не пишется.
 
 Акт по изменению проще, потому что вопросы другие: `change_id`, `delta_valid`, `tasks_completed`,
 `commands`, `issues`, `tax_pass`, `schema_version`.
@@ -1377,6 +1409,9 @@ CI — **второй** прогон unit-контура на чистой ма�
 | `runtime-plan` / `runtime` | план подъёма и проверки собран из входов прогона и исполнен; бюджет один на весь прогон; акт опечатан и привязан к `plan_hash`; свой автотрейс обновляется после смены кода, внешний не трогается |
 | `pre_release` | релиз не принимает: `done` без акта, акт с `tax_pass: false` или `commands_skipped: true` (кроме `L0`), устаревший план/скрипт/акт, открытый `blocker` в `07_conflicts.md`, нераспознанную строку `progress.md` |
 | `evidence-sync` | узкая сверка `progress.md` ↔ `evidence/*.json`: `done` без акта, акт без строки, акт с `tax_pass: true` при статусе не `done` |
+| mutation / assurance | при `assurance.enabled`: mutation в `pre_ci` для `L2/L3`, пороги L2 0.6 / L3 0.8 (или `## MUTATION_TARGET`); sidecar `Dxx.mutation.json`; recipe `mutation` в verify-commands |
+| acceptance-challenge / independent / properties / monitors | по `MANIFEST.assurance.enabled_components`; verifier — `sp session start --role verifier`, `sp oracles seal`, `sp challenge seal` (DEC-042) |
+| assurance (гейт) | сводный отчёт и min depth по `done` |
 
 #### Fail-closed: «не понял» не значит «пропустил»
 
@@ -1502,7 +1537,7 @@ CI — **второй** прогон unit-контура на чистой ма�
 
 | Шаг | Что делается | Зачем именно так |
 |---|---|---|
-| **0. До кода — выписать фразы и проверить вход** | `Axx`, зависимости приняты, `PRODUCES` осмысленный, контракты существуют | фразы, написанные после кода, всегда описывают то, что получилось |
+| **0. До кода — выписать фразы и проверить вход** | `Axx`, зависимости приняты, `PRODUCES` осмысленный, контракты существуют; при `assurance.enabled` — `sp session start --d Dxx --role builder` | фразы, написанные после кода, всегда описывают то, что получилось; сессия builder фиксирует контекст до реализации |
 | **1. Код и по тесту на каждую фразу** | не «тесты в целом», а один тест — одна фраза | единственная связь между требованием и машинной проверкой |
 | **2. Дешёвые проверки первыми** | линтер → типы → тесты | каждый следующий шаг дороже; тот же порядок в CI, чтобы результаты не расходились |
 | **3. Программа приёмки** | выписывает фразы, проверяет связи, гоняет команды, пишет акт | решение «достаточно ли сделано» перестаёт быть вкусовым |
@@ -1559,6 +1594,15 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --gate pre_release              # 
 node witness-done/SEED/sp-tools/sp-verify.mjs --gate evidence-sync            # сверка progress ↔ evidence
 node witness-done/SEED/sp-tools/sp-verify.mjs --change <id> --gate change     # принять изменение
 
+# --- assurance plane (MANIFEST.assurance.enabled) -----------------------------
+node witness-done/SEED/sp-tools/sp.mjs session start --d D01 --role builder   # до кода (DEC-041)
+node witness-done/SEED/sp-tools/sp.mjs session start --d D01 --role verifier  # независимая проверка
+node witness-done/SEED/sp-tools/sp.mjs oracles seal --d D01                   # evidence/D01.oracles.json
+node witness-done/SEED/sp-tools/sp.mjs challenge seal --d D01                 # evidence/D01.challenge.json
+node witness-done/SEED/sp-tools/sp-verify.mjs --d D01 --gate mutation           # только mutation (recipe verify-commands)
+node witness-done/SEED/sp-tools/sp-verify.mjs --d D01 --gate independent      # VC + сессии + seals
+node witness-done/SEED/sp-tools/sp-verify.mjs --gate assurance                # OUTPUT/assurance/ASSURANCE-release.json
+
 # --- контекст ---------------------------------------------------------------
 # --reindex                 — перестроить индекс OUTPUT/ и spec-state/
 # --d D03 --validate        — проверить существующий pack (не создаёт его)
@@ -1577,6 +1621,47 @@ node witness-done/SEED/sp-tools/sp-retrieve.mjs --query "JWT auth middleware" --
   pack — это явная ошибка (exit 2), иначе проверка доказывала бы сама себя.
 - Чистый Node ≥18, без npm-пакетов. Коды `sp`: `0` ok, `2` провал, `3` нужен человек.
   Подробности — `SEED/sp-tools/USAGE.md`.
+
+### 7.11 Assurance Plane
+
+С **v1.32** фабрика разделяет два независимых ответа на вопрос «можно ли идти дальше»:
+
+| Ось | Вопрос | Как считается |
+|-----|--------|----------------|
+| **`tax_pass`** | Обязательные гейты уровня задания прошли? | Логическое И required scopes и структурных проверок (`catalogs/verification-tax.md`) |
+| **`assurance_depth`** | Насколько сильны доказательства по включённым компонентам? | `min(score_i)` по `MANIFEST.assurance.enabled_components`; любой `unknown` → depth `unknown` |
+
+**Включение.** На шаге 00 в `OUTPUT/MANIFEST.md` задаётся `assurance.enabled: true` и список
+`enabled_components`. Пока `enabled: false`, акты остаются `schema_version: 1` без `fit.assurance`.
+При `enabled: true` гейт `pre_ci` пишет `schema_version: 2` и встраивает компоненты по списку
+(не отдельным «поздним» прогоном после seal).
+
+**Компоненты (типичный рост по версиям фабрики):**
+
+| Компонент | CLI / гейт | Артефакт |
+|-----------|------------|----------|
+| mutation | внутри `pre_ci` или `--gate mutation` | `evidence/Dxx.mutation.json`, порог L2 0.6 / L3 0.8 или `## MUTATION_TARGET` |
+| independence | `--gate independent` | VC, `.sp/session.json`, oracles/challenge seals |
+| challenge | `sp challenge seal`, гейт `acceptance-challenge` | `evidence/Dxx.challenge.json` |
+| properties | `--gate properties` | property-тесты из `## PROPERTIES` |
+| runtime-monitors | `--gate runtime-monitors` | `evidence/Dxx.monitor-trace.json` |
+| semantic-judge | `--gate semantic-judge` | опциональная эвристика (recipe в verify-commands) |
+
+**Сессии агента (DEC-041 / DEC-042).** Builder: `sp session start --d Dxx --role builder` **до кода**.
+Verifier: отдельная сессия `--role verifier`, затем `sp oracles seal` и при необходимости
+`sp challenge seal`. Состояние — в `.sp/session.json` (книгоучёт вне `OUTPUT/`, не коммитится).
+
+**Пол `depth_floor` и STOP.** `depth_floor = max(threshold_i)` по включённым компонентам плюс
+поправка профиля: `web-app` −0.15, `custom` −0.10 (`data-platform` и `agent-harness` — без снижения).
+`sp status` и `sp next --json` печатают `assurance_depth`, `depth_floor` и при необходимости
+`stop_next: yes`: для заданий `L2/L3` с актом `schema_version ≥ 2`, если depth — число и
+**строго ниже** пола. `unknown` маршрут не блокирует. Важно: при `solo_mode` или слабом mutation
+возможны одновременно `tax_pass: true` и `stop_next: yes` — это намеренно, не баг.
+
+**Сводный отчёт.** `sp-verify --gate assurance` агрегирует depth по строкам `done` в
+`OUTPUT/assurance/ASSURANCE-release.json` (релизный аудит, не замена `pre_ci` на каждом D).
+
+Полный канон оси assurance — [`catalogs/verification-tax.md`](catalogs/verification-tax.md) (§ Assurance Plane).
 
 ---
 
@@ -1756,6 +1841,8 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --change <id> --gate change
 | `custom` | ни один не подходит | акценты перечисляются в ТЗ; отклонения обязательны |
 
 Профиль наследует верификацию полностью: `pre_ci`, wave-smoke, `pre_release` + product-smoke.
+При `assurance.enabled` поправка **`depth_floor`** по профилю см. §7.11 (`web-app` / `custom` снижают
+пол сильнее остальных — это не ослабление гейтов, а учёт типичной стоимости доказательств).
 Подробный выбор модулей — [`PROFILES.md`](PROFILES.md).
 
 ---
@@ -1795,13 +1882,16 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --change <id> --gate change
 node <FACTORY_PATH>/SEED/sp-tools/sp.mjs <подкоманда> [аргументы] [флаги]
 ```
 
-Обзор. Разбор каждой подкоманды — ниже, в 10.2.1–10.2.13.
+Обзор. Разбор каждой подкоманды — ниже, в 10.2.1–10.2.14.
 
 | Подкоманда | Что делает | Код |
 |-----------|-----------|-----|
-| `status` | Где стоит проект: `MODE`, шаг, прогресс `D`, журнал, открытые записи входа, активные changes, `done` без акта, версия фабрики | `0` |
+| `status` | Где стоит проект: `MODE`, шаг, прогресс `D`, журнал, открытые записи входа, активные changes, `done` без акта, assurance (`tax_pass`, `assurance_depth`, `depth_floor`, `stop_next`), версия фабрики | `0` |
 | `intake` | Создать запись входа `journal/intake/<ID>.md` с классификацией и маршрутом `next:` | `0` / `1` / `3` |
-| `next` | Показать маршрут из последней открытой записи входа | `0` |
+| `next` | Маршрут из intake или `MANIFEST`; при низком `assurance_depth` — `stop_next: yes` (`--json`) | `0` |
+| `session` | Старт сессии builder/verifier → `.sp/session.json` | `0` / `1` |
+| `oracles` | Seal независимых oracles → `evidence/Dxx.oracles.json` | `0` / `1` |
+| `challenge` | Seal challenge → `evidence/Dxx.challenge.json` | `0` / `1` |
 | `decide` | Добавить `DEC-###` файлом в `journal/decisions/` и пересобрать индекс | `0` / `1` / `2` |
 | `close` | Закрыть запись входа ссылкой на артефакт | `0` / `1` / `2` |
 | `journal` | Журнал проекта: init, index, check, list, migrate | `0` / `2` |
@@ -1832,7 +1922,8 @@ node <FACTORY_PATH>/SEED/sp-tools/sp.mjs status [--json]
 **Что делает.** Только читает файлы, ничего не пишет и в сеть не ходит. Собирает: `PROJECT_ROOT`,
 `FACTORY`, `MODE` (greenfield / brownfield / «прогон не начат»), профиль, `last_completed_step`,
 прогресс `D`, открытые записи входа (`ID` и `kind`), активные `spec-state/changes/*`, задачи `done`
-без акта в `evidence/`, `VERSION` фабрики и статус обновления **из кэша**.
+без акта в `evidence/`, блок **assurance** (если `MANIFEST.assurance.enabled`: последний акт,
+`assurance_depth`, `depth_floor`, флаг `stop_next`), `VERSION` фабрики и статус обновления **из кэша**.
 
 | Аргумент | Обязателен | Что значит |
 |----------|-----------|------------|
@@ -1902,12 +1993,18 @@ node witness-done/SEED/sp-tools/sp.mjs intake "Можно ли X?" --kind questi
 #### 10.2.3 `next` — маршрут
 
 ```bash
-node <FACTORY_PATH>/SEED/sp-tools/sp.mjs next
+node <FACTORY_PATH>/SEED/sp-tools/sp.mjs next [--json]
 ```
 
 **Что делает.** Печатает `next:` из последней открытой записи входа. Если открытых записей нет —
 берёт точку возобновления из `OUTPUT/MANIFEST.md` (`last_completed_step`, `wave`, `c_subwave`).
-Аргументов нет: маршрут — это факт из файлов, а не параметр.
+При включённом assurance для текущего `D` `L2/L3` с актом `schema_version ≥ 2`, если
+`assurance_depth` — число и ниже `depth_floor`, добавляет **`stop_next: yes`** (в `--json` — поле
+объекта). `unknown` depth маршрут не блокирует. См. §7.11.
+
+| Аргумент | Обязателен | Что значит |
+|----------|-----------|------------|
+| `--json` | нет | Маршрут и assurance-поля одним JSON-объектом |
 
 **Пример.**
 
@@ -2195,6 +2292,34 @@ node <FACTORY_PATH>/SEED/sp-tools/sp.mjs retrieve --query "jwt" --out OUTPUT/con
 без изменений и возвращает их код. Нужно, чтобы у системы был один вход `sp`, а не три CLI,
 которые надо помнить. Аргументы — в 10.5 и 10.6.
 
+#### 10.2.14 `session`, `oracles`, `challenge` — сессии assurance
+
+```bash
+node <FACTORY_PATH>/SEED/sp-tools/sp.mjs session start --d D01 --role builder [--model <id>]
+node <FACTORY_PATH>/SEED/sp-tools/sp.mjs session start --d D01 --role verifier
+node <FACTORY_PATH>/SEED/sp-tools/sp.mjs oracles seal --d D01
+node <FACTORY_PATH>/SEED/sp-tools/sp.mjs challenge seal --d D01
+```
+
+**Что делает.** Фиксирует контекст агента и независимую проверку до/вокруг `pre_ci` при
+`MANIFEST.assurance.enabled`:
+
+| Подкоманда | Когда | Куда пишет |
+|------------|-------|------------|
+| `session start --role builder` | **До кода** на задании (DEC-041) | `.sp/session.json` |
+| `session start --role verifier` | Перед oracles/challenge | `.sp/session.json` |
+| `oracles seal` | После verifier-сессии (DEC-042) | `OUTPUT/evidence/Dxx.oracles.json` |
+| `challenge seal` | Контрпример к фразам приёмки | `OUTPUT/evidence/Dxx.challenge.json` (`WD_CHALLENGE_*` для outcome) |
+
+| Флаг | Обязателен | Что значит |
+|------|-----------|------------|
+| `--d <Dxx>` | да | Задание, для которого открывается сессия или пишется seal |
+| `--role builder\|verifier` | для `session start` | Роль в assurance plane |
+| `--model <id>` | нет | Идентификатор модели в sidecar сессии |
+
+Гейты `independent` и `acceptance-challenge` читают эти артефакты; подробности — §7.11 и
+`catalogs/agent-harness.md`.
+
 ### 10.3 `sp rules` — адаптеры IDE
 
 Единственный источник правил — `AGENTS.md` в корне проекта. `sp rules --sync` пересобирает из него
@@ -2260,7 +2385,15 @@ node <FACTORY_PATH>/SEED/sp-tools/sp-verify.mjs --d D01 --gate pre_ci
 
 | Гейт | Что проверяет | Нужны аргументы |
 |------|---------------|-----------------|
-| `pre_ci` | задание `Dxx`: структура, `ACCEPTANCE`, связи со спецификацией; линт/типы/тесты | `--d Dxx` |
+| `pre_ci` | задание `Dxx`: структура, `ACCEPTANCE`, связи со спецификацией; линт/типы/тесты; при `assurance.enabled` — компоненты по `enabled_components` | `--d Dxx` |
+| `acceptance` | связь «фраза ↔ тест» + test-plan до реализации | `--d Dxx` (опционально) |
+| `mutation` | mutation-testing по recipe / `## MUTATION_TARGET` | `--d Dxx` |
+| `acceptance-challenge` | challenge sidecar и outcome verifier | `--d Dxx` |
+| `independent` | независимость verifier: VC, сессии, oracles/challenge | `--d Dxx` |
+| `properties` | property-тесты из промпта | `--d Dxx` |
+| `runtime-monitors` | monitor-trace | `--d Dxx` |
+| `semantic-judge` | опциональная эвристика остаточных фраз | — |
+| `assurance` | сводный `OUTPUT/assurance/ASSURANCE-release.json` по `done` | — |
 | `d-prompt-quality` | качество пачки заданий: `CONTEXT_PACK`, `HOW`, `INVARIANTS`, `ACCEPTANCE`, `SIZE_BUDGET`, ярлыки неполноты | `--batch N` |
 | `self-audit` | самопроверка продукта 10b: покрытие, критерии выхода, качество заданий, акты | — |
 | `baseline` | базовый набор спецификаций brownfield (R01): `MUST`/`SHALL` и ≥2 сценария на требование | — |
@@ -2275,6 +2408,8 @@ node <FACTORY_PATH>/SEED/sp-tools/sp-verify.mjs --d D01 --gate pre_ci
 
 ```bash
 node witness-done/SEED/sp-tools/sp-verify.mjs --d D01 --gate pre_ci               # задание D01
+node witness-done/SEED/sp-tools/sp-verify.mjs --d D01 --gate mutation             # только mutation
+node witness-done/SEED/sp-tools/sp-verify.mjs --gate assurance                    # сводный отчёт
 node witness-done/SEED/sp-tools/sp-verify.mjs --gate d-prompt-quality --batch 2  # пачка №2
 node witness-done/SEED/sp-tools/sp-verify.mjs --change add-user-avatar --gate change  # изменение
 ```
@@ -2643,6 +2778,15 @@ sp-verify --d D01 --gate pre_ci --skip-commands
 # sp-verify --gate d-prompt-quality --batch 1 — качество пачки заданий (не больше 5 за раз).
 #   --batch <n> — номер пачки: 1, 2, 3…
 sp-verify --gate d-prompt-quality --batch 1
+
+# Assurance / верификация по D (--d обязателен кроме semantic-judge):
+sp-verify --d D01 --gate mutation
+sp-verify --d D01 --gate independent
+sp-verify --d D01 --gate acceptance-challenge
+sp-verify --d D01 --gate properties
+sp-verify --d D01 --gate runtime-monitors
+sp-verify --gate semantic-judge
+sp-verify --gate assurance
 
 # Гейты без обязательных аргументов (только --gate <имя>):
 #   self-audit     — самопроверка продукта 10b (покрытие, критерии, акты)
