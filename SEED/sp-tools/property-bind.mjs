@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 /** Связь PROPERTIES ↔ тесты (аналог acceptance-bind, упрощённо). */
 export function parsePropertiesBlock(promptText) {

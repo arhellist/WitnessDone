@@ -1760,6 +1760,7 @@ node "$CLI" intake "Ошибка 500 при выгрузке" --root "$P41" > "$
 grep -q '^kind: task' "$TMP/in43.out" && ok "1.31: дефект без принятого поведения — не bugfix" \
   || bad "bugfix без принятого поведения: $(grep '^kind' "$TMP/in43.out")"
 
+# SELFTEST_ASSURANCE_PLANE — mutation, session, seals, доп. гейты (1.32+)
 # assurance + mutation (1.32+): на базе L2-фикстуры p10
 P_MUT="$TMP/p_mut"
 cp -a "$P10" "$P_MUT"
@@ -1816,10 +1817,94 @@ PYSC
 then ok "assurance: mutation score ≥ threshold 0.6 L2"
 else bad "assurance: порог mutation L2"
 fi
+
+# Расширенный Assurance Plane (1.33–1.36): oracles/challenge/independent/properties/assurance/ monitors
+P_AP="$TMP/p_ap"
+cp -a "$P_MUT" "$P_AP"
+mkdir -p "$P_AP/witness-done/OUTPUT/security"
+printf '# VC D01\nverifier.brief: smoke selftest\nderived_from_vc: A01.1\n' \
+  > "$P_AP/witness-done/OUTPUT/security/verification-contract-D01.md"
+python3 - "$P_AP/witness-done/OUTPUT/MANIFEST.md" "$P_AP/witness-done/OUTPUT/prompts/D01_events.md" <<'PYAP'
+import sys, re
+mp, pp = sys.argv[1], sys.argv[2]
+mt = open(mp, encoding="utf-8").read()
+mt = re.sub(
+    r'^\| assurance\.enabled_components \|.*$',
+    '| assurance.enabled_components | ["mutation", "challenge", "independence", "properties", "monitors"] |',
+    mt,
+    flags=re.M,
+)
+open(mp, "w", encoding="utf-8").write(mt)
+pt = open(pp, encoding="utf-8").read()
+if "verification_contract_ref" not in pt:
+    pt = pt.replace(
+        "| app_contracts | POST /events |",
+        "| verification_contract_ref | OUTPUT/security/verification-contract-D01.md |\n| app_contracts | POST /events |",
+    )
+if "## PROPERTIES" not in pt:
+    pt = pt.replace(
+        "## ACCEPTANCE",
+        "## PROPERTIES\n\n| ID | Свойство |\n|----|----------|\n| P01.1 | порядок записи |\n\n## ACCEPTANCE",
+    )
+open(pp, "w", encoding="utf-8").write(pt)
+PYAP
+{
+  echo "it('P01.1 — property', () => {"
+  echo "  // @property P01.1"
+  echo "  expect(runCase('P01.1')).toBe('ok');"
+  echo "});"
+} >> "$P_AP/tests/D01_acceptance.test.ts"
+
+node "$CLI" session start --d D01 --role verifier --model verifier-selftest --root "$P_AP" >/dev/null
+expect 0 "assurance: oracles seal" node "$CLI" oracles seal --d D01 --root "$P_AP"
+[[ -f "$P_AP/witness-done/OUTPUT/evidence/D01.oracles.json" ]] \
+  && ok "assurance: sidecar oracles" || bad "assurance: нет D01.oracles.json"
+expect 0 "assurance: challenge seal" \
+  env WD_CHALLENGE_OUTCOME=pass WD_CHALLENGE_REF=witness-done/OUTPUT/security/verification-contract-D01.md \
+  node "$CLI" challenge seal --d D01 --root "$P_AP"
+[[ -f "$P_AP/witness-done/OUTPUT/evidence/D01.challenge.json" ]] \
+  && ok "assurance: sidecar challenge" || bad "assurance: нет D01.challenge.json"
+expect 0 "assurance: gate independent" \
+  node "$VERIFY" --d D01 --gate independent --root "$P_AP"
+expect 0 "assurance: gate acceptance-challenge" \
+  node "$VERIFY" --d D01 --gate acceptance-challenge --root "$P_AP"
+expect 0 "assurance: gate properties" \
+  node "$VERIFY" --d D01 --gate properties --skip-commands --root "$P_AP"
+expect 0 "assurance: gate semantic-judge (skip если не настроен)" \
+  node "$VERIFY" --d D01 --gate semantic-judge --root "$P_AP"
+printf '| D | Кратко | Статус | evidence_ref |\n|---|---|---|---|\n| D01 | events | done | evidence/D01.json |\n' \
+  > "$P_AP/witness-done/OUTPUT/roadmaps/progress.md"
+expect 0 "assurance: gate assurance (release report)" \
+  node "$VERIFY" --gate assurance --root "$P_AP"
+[[ -f "$P_AP/witness-done/OUTPUT/assurance/ASSURANCE-release.json" ]] \
+  && ok "assurance: ASSURANCE-release.json" || bad "assurance: нет release-отчёта"
+
+P_MON="$TMP/p_mon"
+cp -a "$P_AP" "$P_MON"
+sed -i 's/^| level | L2 |/| level | L3 |/' "$P_MON/witness-done/OUTPUT/prompts/D01_events.md"
+python3 - "$P_MON/witness-done/OUTPUT/evidence/D01.json" <<'PYLV'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["level"] = "L3"
+open(p, "w", encoding="utf-8").write(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+PYLV
+cat > "$P_MON/witness-done/OUTPUT/evidence/D01.monitor-trace.json" <<'MTRACE'
+{
+  "d": "D01",
+  "monitors_score": 1,
+  "entries": [{ "type": "api_response", "ref": "POST /events" }]
+}
+MTRACE
+expect 0 "assurance: gate runtime-monitors" \
+  node "$VERIFY" --d D01 --gate runtime-monitors --root "$P_MON"
+
 WD_MUTATION_STRENGTH=weak expect 2 "assurance: weak mutation gate" \
   env WD_MUTATION_STRENGTH=weak node "$VERIFY" --d D01 --gate mutation --root "$P_MUT"
 node "$CLI" status --root "$P_MUT" 2>&1 | grep -q 'stop_next' \
   && ok "assurance: sp status показывает stop_next" || bad "assurance: sp status без stop_next"
+node "$CLI" next --json --root "$P_MUT" 2>/dev/null | grep -q 'stop_next' \
+  && ok "assurance: sp next --json stop_next" || bad "assurance: sp next без stop_next"
 
 echo
 if [[ "$ERR" -eq 0 ]]; then

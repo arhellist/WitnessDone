@@ -285,8 +285,11 @@ Go `func Test`, Java `@Test`, Rust `#[test]`, PHP `test*`, Ruby `it`, Elixir `te
 | `MANIFEST.assurance.enabled` | Включить mutation и schema v2 в актах |
 | `enabled_components` | Что входит в `min()` (дефолт фабрики по версии; override вручную только с DEC) |
 | `assurance_depth` | `min(score_i)` по включённым; `unknown` при любом unknown компоненте |
-| `depth_floor` | `max(threshold_i)` + adjust профиля (`web-app` −0.15, `custom` −0.10) |
-| `sp next` STOP | L2/L3, schema≥2, depth число и `< depth_floor`; `unknown` не блокирует |
+| `depth_floor` | `max(threshold_i)` по включённым компонентам |
+| `effective_floor` | `depth_floor` + поправка профиля (`web-app` −0.15, `custom` −0.10); то же поле, что печатает `sp status` |
+| `stop_reason_component` | Компонент с минимальным score ниже порога (часто `mutation`) |
+| `stop_reason` | Человекочитаемая причина STOP для `sp next` / `sp status` |
+| `sp next` STOP | L2/L3, schema≥2, depth число и `< effective_floor`; `unknown` не блокирует |
 
 **1.32.0:** `enabled_components = ["mutation"]`; пороги L2 0.6 / L3 0.8 (`## MUTATION_TARGET` или каталог).  
 **1.33.0+:** + `challenge`, `independence`; VC (`verification_contract_ref`), `sp session start`, seals.  

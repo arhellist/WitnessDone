@@ -395,6 +395,30 @@ for (const g of GATE_NAMES) {
 else
   fail "verify-gates registry не совпадает с sp-verify"
 fi
+for mod in \
+  assurance-manifest.mjs assurance-lib.mjs assurance-status.mjs assurance-pre-ci.mjs assurance-report-lib.mjs \
+  mutation-lib.mjs session-lib.mjs oracles-lib.mjs challenge-lib.mjs independence-lib.mjs \
+  properties-lib.mjs property-bind.mjs monitors-lib.mjs semantic-judge-lib.mjs vc-lib.mjs \
+  verify-commands-lib.mjs digest-lib.mjs; do
+  if [[ -f "$ROOT/SEED/sp-tools/$mod" ]]; then
+    ok "Assurance Plane: $mod"
+  else
+    fail "Assurance Plane: нет $mod"
+  fi
+done
+for pair in \
+  'sp-verify.mjs:runAssurancePreCi:assurance в pre_ci' \
+  'assurance-status.mjs:buildAssuranceStatus:sp status assurance' \
+  'sp.mjs:sealOraclesSidecar:sp oracles seal' \
+  'sp.mjs:sealChallengeSidecar:sp challenge seal' \
+  'sp.mjs:cmdSession:sp session start'; do
+  IFS=':' read -r file marker label <<< "$pair"
+  if grep -q -- "$marker" "$ROOT/SEED/sp-tools/$file"; then
+    ok "Assurance Plane: $label"
+  else
+    fail "Assurance Plane: нет $label ($file)"
+  fi
+done
 # Гейты не должны быть декларацией: каждая заявленная проверка ищется в коде
 for pair in \
   'sp-verify.mjs:acceptanceThreshold:порог ACCEPTANCE в pre_ci' \
@@ -647,6 +671,7 @@ done
 readme_count=$(find "$ROOT" -name README.md \
   -not -path '*/node_modules/*' \
   -not -path '*/.git/*' \
+  -not -path "$ROOT/.witness-done-work/*" \
   -not -path "$ROOT/SEED/journal/*" \
   | wc -l)
 [[ "$readme_count" -eq 1 ]] && ok "single README.md" || fail "expected 1 README, found $readme_count"

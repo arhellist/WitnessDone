@@ -2,7 +2,7 @@
 /**
  * sp-verify — инструментальная приёмка Witness Done
  *
- * Гейты: pre_ci | change | d-prompt-quality | product-smoke | self-audit | baseline | pre_release | evidence-sync
+ * Гейты: единый список GATE_NAMES в ./verify-gates/registry.mjs (help() печатает актуальный набор).
  * Канон: catalogs/verification-tax.md (правило с v1.10), catalogs/contour-smoke.md, PIPELINE/10b_self_audit.md
  */
 import fs from 'node:fs';
