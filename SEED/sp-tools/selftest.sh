@@ -2,6 +2,9 @@
 # Самопроверка sp.mjs на одноразовых фикстурах. Репозиторий не трогает.
 # Запуск: bash SEED/sp-tools/selftest.sh   (из корня фабрики)
 # Код возврата: 0 — все проверки прошли, 1 — есть провал.
+# Assurance Plane (с v1.32): блок SELFTEST_ASSURANCE_PLANE — mutation, session, oracles/challenge seal,
+#   гейты independent | acceptance-challenge | properties | semantic-judge | assurance | runtime-monitors,
+#   stop_next в status/next. validate.sh проверяет маркеры и прогон этого блока.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -958,6 +958,24 @@ fi
 [[ -f "$ROOT/catalogs/agent-rules.md" ]] && ok "catalogs/agent-rules.md" || fail "agent-rules canon missing"
 
 [[ -f "$ROOT/SEED/sp-tools/selftest.sh" ]] && ok "SEED/sp-tools/selftest.sh" || fail "selftest.sh missing"
+ST="$ROOT/SEED/sp-tools/selftest.sh"
+for needle in \
+  SELFTEST_ASSURANCE_PLANE \
+  'assurance: mutation gate strong' \
+  'assurance: oracles seal' \
+  'assurance: challenge seal' \
+  'assurance: gate independent' \
+  'assurance: gate acceptance-challenge' \
+  'assurance: gate properties' \
+  'assurance: gate runtime-monitors' \
+  'assurance: ASSURANCE-release.json' \
+  'assurance: sp next --json stop_next'; do
+  if grep -qF "$needle" "$ST"; then
+    ok "selftest Assurance Plane: $needle"
+  else
+    fail "selftest Assurance Plane: нет «$needle» в $ST"
+  fi
+done
 
 # Бренд (DEC-030): старое имя отсутствует полностью — в текстах, путях, именах файлов и папок.
 # Литерал собран из частей, чтобы валидатор не находил сам себя.
@@ -1064,6 +1082,13 @@ elif command -v node >/dev/null 2>&1; then
   SELFTEST_LOG=$(mktemp "${TMPDIR:-/tmp}/sp-selftest-log.XXXXXX")
   if bash "$ROOT/SEED/sp-tools/selftest.sh" > "$SELFTEST_LOG" 2>&1; then
     ok "selftest sp.mjs (классификация, правила, doctor)"
+    if grep -q 'assurance: mutation gate strong' "$SELFTEST_LOG" \
+      && grep -q 'assurance: gate independent' "$SELFTEST_LOG" \
+      && grep -q 'SELFTEST: PASS' "$SELFTEST_LOG"; then
+      ok "selftest Assurance Plane: блок прогнан (mutation…monitors, stop_next)"
+    else
+      fail "selftest Assurance Plane: прогон не выполнился или обрезан"
+    fi
   else
     fail "selftest sp.mjs failed:"
     grep 'FAIL' "$SELFTEST_LOG" | head -10
