@@ -1760,6 +1760,67 @@ node "$CLI" intake "Ошибка 500 при выгрузке" --root "$P41" > "$
 grep -q '^kind: task' "$TMP/in43.out" && ok "1.31: дефект без принятого поведения — не bugfix" \
   || bad "bugfix без принятого поведения: $(grep '^kind' "$TMP/in43.out")"
 
+# assurance + mutation (1.32+): на базе L2-фикстуры p10
+P_MUT="$TMP/p_mut"
+cp -a "$P10" "$P_MUT"
+sed -i 's/^| assurance.enabled | false |/| assurance.enabled | true |/' "$P_MUT/witness-done/OUTPUT/MANIFEST.md" 2>/dev/null || true
+python3 - "$P_MUT/witness-done/OUTPUT/MANIFEST.md" <<'PYM'
+import sys, re
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+if "assurance.enabled" not in t:
+    t += "\n| assurance.enabled | true |\n| assurance.enabled_components | [\"mutation\"] |\n"
+else:
+    t = re.sub(r"^\| assurance\.enabled \|.*$", "| assurance.enabled | true |", t, flags=re.M)
+    if "assurance.enabled_components" not in t:
+        t = t.replace("| assurance.enabled | true |", "| assurance.enabled | true |\n| assurance.enabled_components | [\"mutation\"] |")
+    else:
+        t = re.sub(r"^\| assurance\.enabled_components \|.*$", '| assurance.enabled_components | ["mutation"] |', t, flags=re.M)
+open(p, "w", encoding="utf-8").write(t)
+PYM
+mkdir -p "$P_MUT/witness-done/OUTPUT/tooling"
+cat > "$P_MUT/witness-done/OUTPUT/tooling/wd-mutation-mock.sh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+d="${WD_MUTATION_D:-D01}"
+report="$(pwd)/witness-done/OUTPUT/evidence/${d}.mutation-report.json"
+mkdir -p "$(dirname "$report")"
+strength="${WD_MUTATION_STRENGTH:-strong}"
+if [[ "$strength" == strong ]]; then
+  echo '{"killed":6,"survived":0,"total":6}' > "$report"
+else
+  echo '{"killed":2,"survived":4,"total":6}' > "$report"
+fi
+MOCK
+chmod +x "$P_MUT/witness-done/OUTPUT/tooling/wd-mutation-mock.sh"
+printf '| recipe | команда |\n|--------|---------|\n| lint | true |\n| typecheck | true |\n| test | true |\n| mutation | `bash witness-done/OUTPUT/tooling/wd-mutation-mock.sh` |\n' \
+  > "$P_MUT/witness-done/OUTPUT/tooling/verify-commands.md"
+mkdir -p "$P_MUT/witness-done/OUTPUT/roadmaps"
+printf '| D | Статус |\n|---|---|\n| D01 | in_progress |\n' > "$P_MUT/witness-done/OUTPUT/roadmaps/progress.md"
+node "$CLI" session start --d D01 --role builder --root "$P_MUT" >/dev/null
+WD_MUTATION_STRENGTH=strong expect 0 "assurance: mutation gate strong" \
+  env WD_MUTATION_STRENGTH=strong node "$VERIFY" --d D01 --gate mutation --root "$P_MUT"
+node "$CLI" review D01 --verdict supports --reviewer anna@sp.test --root "$P_MUT" >/dev/null 2>&1 || true
+expect 0 "assurance: pre_ci + mutation (skip-commands)" \
+  env WD_MUTATION_STRENGTH=strong node "$VERIFY" --d D01 --gate pre_ci --skip-commands --root "$P_MUT"
+grep -q '"schema_version": 2' "$P_MUT/witness-done/OUTPUT/evidence/D01.json" \
+  && ok "assurance: schema_version 2" || bad "assurance: нет schema_version 2"
+if python3 - "$P_MUT/witness-done/OUTPUT/evidence/D01.json" <<'PYSC'
+import json, sys
+ev = json.load(open(sys.argv[1]))
+m = ev.get("fit", {}).get("assurance", {}).get("mutation", {})
+assert not m.get("skipped"), m
+assert m.get("score", 0) >= 0.6, m
+assert m.get("threshold", 0) == 0.6, m
+PYSC
+then ok "assurance: mutation score ≥ threshold 0.6 L2"
+else bad "assurance: порог mutation L2"
+fi
+WD_MUTATION_STRENGTH=weak expect 2 "assurance: weak mutation gate" \
+  env WD_MUTATION_STRENGTH=weak node "$VERIFY" --d D01 --gate mutation --root "$P_MUT"
+node "$CLI" status --root "$P_MUT" 2>&1 | grep -q 'stop_next' \
+  && ok "assurance: sp status показывает stop_next" || bad "assurance: sp status без stop_next"
+
 echo
 if [[ "$ERR" -eq 0 ]]; then
   echo "SELFTEST: PASS"

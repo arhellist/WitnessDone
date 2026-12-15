@@ -1,4 +1,4 @@
-# Witness Done (v1.31.0) — полное руководство по фабрике
+# Witness Done (v1.37.0) — полное руководство по фабрике
 
 <div align="center">
   <img src="logo.jpg" alt="Witness Done — фабрика спецификаций для AI-агентов" width="560">
@@ -679,7 +679,7 @@ witness-done/
 Отсюда единственное правило обновления: **заменить канон, сохранить прогон**. Распаковать архив
 поверх нельзя — сотрётся `INPUT/TECH_SPEC.md`, `ANSWERS.md` и весь `OUTPUT/`.
 
-Версия — одна строка в `VERSION` (сейчас `1.31.0`). Проверка обновления не скачивает фабрику, она
+Версия — одна строка в `VERSION` (сейчас `1.37.0`). Проверка обновления не скачивает фабрику, она
 сравнивает эту строку с версией в репозитории из `SEED/update.json`:
 
 ```bash
@@ -2417,8 +2417,11 @@ node witness-done/SEED/sp-tools/sp-retrieve.mjs --query "JWT auth middleware" \
 | `--offline` | `update` | Только кэш `.sp-cache/update.json`, без сети |
 | `--no-cache` | `update` | Игнорировать кэш (он живёт 24 ч) |
 | `--timeout <мс>` | `update` | Таймаут HTTPS-запроса, по умолчанию `8000` |
+| `--d <Dxx>` | `session`, `oracles`, `challenge` | Задание для сессии агента или seal sidecar |
+| `--role <builder\|verifier>` | `session start` | Роль в assurance plane (DEC-041/042) |
+| `--model <id>` | `session start` | Идентификатор модели в `.sp/session.json` (опционально) |
 
-Подкоманды: `status`, `intake`, `next`, `decide`, `close`, `journal`, `rules`, `doctor`, `update`,
+Подкоманды: `status`, `session`, `oracles`, `challenge`, `intake`, `next`, `decide`, `close`, `journal`, `rules`, `doctor`, `update`,
 `verify` (делегирование), `retrieve` (делегирование). Других нет: неизвестное слово считается
 текстом аргумента, а не командой.
 
@@ -2468,9 +2471,14 @@ sp status --json
 sp intake "Добавь экспорт отчёта в CSV"
 sp intake "Можно ли X?" --kind question --source issue
 
-# next — показать маршрут из последней открытой записи входа (иначе resume из MANIFEST).
-#        Аргументов нет, ничего не меняет.
+# next — маршрут или stop_next при assurance (см. catalogs/verification-tax.md).
 sp next
+sp next --json
+
+# session / oracles / challenge — assurance plane (builder до кода, verifier seals).
+sp session start --d D01 --role builder [--model <id>]
+sp oracles seal --d D01
+sp challenge seal --d D01
 
 # decide — дописать решение DEC-### в journal/decisions/ ДО кода.
 #   "…"            — что решили и почему, утвердительно (обязателен)

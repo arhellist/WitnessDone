@@ -29,11 +29,20 @@ import {
 import { parseProgress } from './progress-lib.mjs';
 import { catalogIssues, loadInvariants } from './invariants-lib.mjs';
 import { PLAN_REL, checkPlan, loadPlan } from './runtime-plan.mjs';
+import { loadAssuranceManifest } from './assurance-manifest.mjs';
+import { assuranceDoctorIssues } from './assurance-lib.mjs';
+import { buildAssuranceStatus, currentInProgressD, resolveLevel } from './assurance-status.mjs';
+import { startSession } from './session-lib.mjs';
+import { sealOraclesSidecar } from './oracles-lib.mjs';
+import { sealChallengeSidecar } from './challenge-lib.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const SUBCMDS = [
   'status',
+  'session',
+  'oracles',
+  'challenge',
   'intake',
   'next',
   'decide',
@@ -241,6 +250,9 @@ function parseArgs(argv) {
     else if (a === '--targets') out.targets = argv[++i];
     else if (a === '--root') out.root = path.resolve(argv[++i]);
     else if (a === '--factory') out.factory = path.resolve(argv[++i]);
+    else if (a === '--d') out.d = argv[++i];
+    else if (a === '--role') out.role = argv[++i];
+    else if (a === '--model') out.model = argv[++i];
     else if (out.cmd === 'verify' || out.cmd === 'retrieve') out.rest.push(a);
     else if (!out.cmd && SUBCMDS.includes(a)) out.cmd = a;
     else out.text.push(a);
@@ -255,8 +267,11 @@ function parseArgs(argv) {
 function help() {
   console.log(`Usage:
   sp.mjs status [--json]
+  sp.mjs session start --d Dxx --role builder|verifier [--model <id>]
+  sp.mjs oracles seal --d Dxx
+  sp.mjs challenge seal --d Dxx --outcome axx_too_weak|pass --counterexample-ref <path>
   sp.mjs intake "<запрос дословно>" [--kind new|question|change|task|bugfix] [--source chat|issue|doc]
-  sp.mjs next
+  sp.mjs next [--json]
   sp.mjs decide "<решение>" [--intake <id>] [--adr ADR-000N]
   sp.mjs close <intake-id> --ref <change-id|Dxx|DEC-###>
   sp.mjs journal [--init] [--index] [--check [--strict]] [--list] [--limit N] [--migrate]
@@ -619,6 +634,7 @@ function buildStatus(args, outRoot) {
   const changes = activeChanges(args);
   const missingEvidence = doneWithoutEvidence(outRoot);
   const progress = progressSummary(outRoot);
+  const assurance = buildAssuranceStatus(args, outRoot);
   return {
     project_root: args.root,
     factory: args.factory,
@@ -636,6 +652,7 @@ function buildStatus(args, outRoot) {
     progress,
     canon: isCanonRepo(args),
     next: isCanonRepo(args) ? CANON_ROUTE : nextStepFor(manifest),
+    assurance,
   };
 }
 
@@ -667,6 +684,17 @@ function cmdStatus(args, outRoot) {
   line('done без evidence', s.done_without_evidence.length ? s.done_without_evidence.join(', ') : 'нет');
   line('Версия фабрики', `${localVersion(args.factory) || '—'} (обновление: ${updateLine(args.factory)})`);
   line('Следующий шаг', s.next);
+  if (s.assurance?.enabled) {
+    console.log('assurance:');
+    line('  enabled', s.assurance.enabled);
+    line('  work_d', s.assurance.work_d || s.assurance.d);
+    line('  tax_pass', s.assurance.tax_pass);
+    line('  assurance_depth', s.assurance.assurance_depth ?? s.assurance.depth);
+    line('  depth_floor', s.assurance.depth_floor);
+    line('  partial', s.assurance.partial_label);
+    line('  stop_next', s.assurance.stop_next ? `yes (${s.assurance.stop_reason})` : 'no');
+    if (s.assurance.over_budget) line('  over_budget', 'yes');
+  }
   if (!s.manifest) {
     console.log(
       s.canon
@@ -923,16 +951,118 @@ function cmdIntake(args, outRoot, factory) {
 }
 
 function cmdNext(args, outRoot) {
+  const a = buildAssuranceStatus(args, outRoot);
+  const { d, issue } = currentInProgressD(outRoot);
+  if (issue) {
+    console.error(issue);
+    return 2;
+  }
+  if (d) {
+    const lv = resolveLevel(outRoot, d);
+    if (lv.conflict) {
+      console.error(lv.conflict);
+      return 2;
+    }
+  }
+  if (a.stop_next) {
+    const payload = {
+      stop_next: 'yes',
+      stop_reason_component: a.stop_reason_component,
+      reason: a.stop_reason,
+      d: a.d || d,
+      tax_pass: a.tax_pass,
+      assurance_depth: a.assurance_depth,
+      depth_floor: a.depth_floor,
+    };
+    if (args.json) {
+      console.log(JSON.stringify(payload, null, 2));
+    } else {
+      console.log(`stop_next: yes (${a.stop_reason_component}: ${a.stop_reason})`);
+      console.log(`продолжай ${a.d || d}: усилить assurance до depth ≥ ${a.depth_floor}`);
+    }
+    return 0;
+  }
   const open = openIntakes(outRoot).filter((i) => i.next && i.next !== '—');
   if (open.length) {
     const last = open[open.length - 1];
-    console.log(`intake: ${last.id}`);
-    console.log(`next: ${last.next}`);
+    const payload = { intake: last.id, next: last.next, stop_next: 'no' };
+    if (args.json) console.log(JSON.stringify(payload, null, 2));
+    else {
+      console.log(`intake: ${last.id}`);
+      console.log(`next: ${last.next}`);
+    }
     return 0;
   }
   const manifest = loadManifest(outRoot);
   const step = nextStepFor(manifest);
-  console.log(`next: ${step}`);
+  if (args.json) console.log(JSON.stringify({ next: step, stop_next: 'no' }, null, 2));
+  else console.log(`next: ${step}`);
+  return 0;
+}
+
+function cmdSession(args, outRoot) {
+  const action = args.text[0];
+  if (action !== 'start') {
+    console.error('Usage: sp session start --d Dxx --role builder|verifier [--model <id>]');
+    return 1;
+  }
+  const d = args.d || args.text.find((x) => /^D\d{2}$/i.test(x));
+  const role = args.role || 'builder';
+  if (!d) {
+    console.error('--d обязателен');
+    return 1;
+  }
+  if (role !== 'builder' && role !== 'verifier') {
+    console.error('--role: builder|verifier');
+    return 1;
+  }
+  const sess = startSession(args.root, { d, role, model: args.model || null });
+  if (args.json) console.log(JSON.stringify(sess, null, 2));
+  else console.log(`session ${sess.session_id} (${role} ${d})`);
+  return 0;
+}
+
+function cmdOracles(args, outRoot) {
+  if (args.text[0] !== 'seal') {
+    console.error('Usage: sp oracles seal --d Dxx');
+    return 1;
+  }
+  const d = args.d;
+  if (!d) {
+    console.error('--d обязателен');
+    return 1;
+  }
+  const r = sealOraclesSidecar(args.root, outRoot, d, [{ id: 'default', kind: 'trace' }]);
+  if (!r.ok) {
+    console.error(r.issues.join('; '));
+    return 2;
+  }
+  console.log(`Wrote ${r.file}`);
+  return 0;
+}
+
+function cmdChallenge(args, outRoot) {
+  if (args.text[0] !== 'seal') {
+    console.error('Usage: sp challenge seal --d Dxx --outcome axx_too_weak|pass --counterexample-ref <path>');
+    return 1;
+  }
+  const d = args.d;
+  if (!d) {
+    console.error('--d обязателен');
+    return 1;
+  }
+  const outcome = process.env.WD_CHALLENGE_OUTCOME || 'axx_too_weak';
+  const counterexample_ref = process.env.WD_CHALLENGE_REF || 'evidence/challenge-artifact.md';
+  const r = sealChallengeSidecar(args.root, outRoot, d, {
+    outcome,
+    counterexample_ref,
+    challenge_score: 0.9,
+  });
+  if (!r.ok) {
+    console.error(r.issues?.join('; ') || 'seal failed');
+    return 2;
+  }
+  console.log(`Wrote ${r.file}`);
   return 0;
 }
 
@@ -2081,6 +2211,10 @@ function cmdDoctor(args, outRoot) {
       const rc = reviewCheck(args.root, outRoot, d, ev);
       for (const i of rc.issues) add(false, `${d}: review — ${i}`);
     }
+    if (args.strict && ev) {
+      const acfg = loadAssuranceManifest(outRoot);
+      for (const i of assuranceDoctorIssues(ev, level, acfg)) add(false, `${d}: assurance — ${i}`);
+    }
   }
   // 5b2. Командный режим: фрагменты прогресса, evidence_ref у done, review не пуст и не устарел
   if (args.team) {
@@ -2546,6 +2680,12 @@ function main() {
   switch (args.cmd) {
     case 'status':
       return cmdStatus(args, outRoot);
+    case 'session':
+      return cmdSession(args, outRoot);
+    case 'oracles':
+      return cmdOracles(args, outRoot);
+    case 'challenge':
+      return cmdChallenge(args, outRoot);
     case 'intake':
       return cmdIntake(args, outRoot, args.factory);
     case 'next':

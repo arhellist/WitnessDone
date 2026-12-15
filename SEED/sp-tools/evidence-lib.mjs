@@ -36,6 +36,7 @@ export const BOOKKEEPING_PREFIXES = [
   '.aider.conf.yml',
   '.claude/commands/',
   '.gemini/commands/',
+  '.sp/',
 ];
 
 export function sha256(data) {

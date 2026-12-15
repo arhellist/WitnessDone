@@ -104,6 +104,7 @@ it('A01.2 — seq не переиспользуется после рестар�
 | depends_done | Dxx, … (должны быть `done` в progress) |
 | eco_invariants | logging \| rate-limit \| no-secrets \| design-tokens \| … |
 | acceptance_ops | `Axx.k`, … — фразы, которые проверяет внешний контур (иначе поле пустое; освобождение видно в акте) |
+| verification_contract_ref | `OUTPUT/specs/verification/Dxx-vc.md` \| none |
 | pre_ci | required |
 | pre_release | required \| skip |
 
@@ -116,6 +117,20 @@ it('A01.2 — seq не переиспользуется после рестар�
 | evidence | `OUTPUT/evidence/Dxx.json` |
 | done_forbidden_unless | `tax_pass=true` и `gate=pre_ci`, `fit.acceptance_ids` покрывает все `Axx.*` из ACCEPTANCE, `fit.acceptance_binding.ok=true` |
 | review | для `L2+`: обязателен `sp review Dxx --verdict supports` от `reviewer` ≠ автор |
+
+## MUTATION_TARGET
+
+| Поле | Значение |
+|------|----------|
+| threshold | число 0…1 (переопределяет дефолт каталога для этого D) |
+| scope | globs core domain из PRODUCES (без тестов) |
+| equivalent_policy | `require_test_plan_ref` \| `forbid` |
+
+## PROPERTIES
+
+| ID | Инвариант / property | Тест |
+|----|----------------------|------|
+| Pxx.1 | … | `@property Pxx.1` в PRODUCES |
 
 ## PRODUCES
 

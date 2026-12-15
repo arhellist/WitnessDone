@@ -2,12 +2,13 @@
 
 > JSON (канон для `sp-verify`): `OUTPUT/evidence/D{{NN}}.json`  
 > Опциональный human-readable: `OUTPUT/evidence/D{{NN}}.md`  
-> Канон: `catalogs/verification-tax.md` (v1.10+)
+> Канон: `catalogs/verification-tax.md` (правило действует с v1.10)
 
 ## JSON schema (логический)
 
 ```json
 {
+  "schema_version": 1,
   "d": "D03",
   "level": "L2",
   "gate": "pre_ci",
@@ -36,6 +37,13 @@
     "depends_done": ["D01", "D02"],
     "conflicts_applied": [],
     "out_of_produces": ["src/extra/helper.ts"],
+    "assurance": {
+      "depth": 0.92,
+      "partial_components": ["mutation"],
+      "partial_label": "mutation only",
+      "mutation": { "ok": true, "score": 0.92, "threshold": 0.6, "report": "evidence/D03.mutation.json" },
+      "builder_session_id": "uuid"
+    },
     "plan": {
       "ok": true,
       "base": "origin/main",

@@ -15,7 +15,7 @@
 |------|------------|
 | `install-order.md` | да |
 | `lint-setup.md` | да |
-| **`cicd-and-environments.md`** | **да** (v1.7+) |
+| **`cicd-and-environments.md`** | **да** (правило действует с v1.7) |
 | `deploy.md` | да |
 | `env-vars.md` (по env) | да |
 | `ci.yml.example` | да |

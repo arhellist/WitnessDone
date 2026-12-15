@@ -276,6 +276,24 @@ Go `func Test`, Java `@Test`, Rust `#[test]`, PHP `test*`, Ruby `it`, Elixir `te
 
 Интеграционный smoke (контур 2): только **затронутые** ops — `catalogs/contour-smoke.md`, не полный e2e на каждый D.
 
+## Assurance Plane (правило действует с v1.32)
+
+Ось **`assurance_depth`** отдельно от `tax_pass`: ∧ обязательных гейтов vs min по включённым компонентам.
+
+| Поле | Смысл |
+|------|--------|
+| `MANIFEST.assurance.enabled` | Включить mutation и schema v2 в актах |
+| `enabled_components` | Что входит в `min()` (дефолт фабрики по версии; override вручную только с DEC) |
+| `assurance_depth` | `min(score_i)` по включённым; `unknown` при любом unknown компоненте |
+| `depth_floor` | `max(threshold_i)` + adjust профиля (`web-app` −0.15, `custom` −0.10) |
+| `sp next` STOP | L2/L3, schema≥2, depth число и `< depth_floor`; `unknown` не блокирует |
+
+**1.32.0:** `enabled_components = ["mutation"]`; пороги L2 0.6 / L3 0.8 (`## MUTATION_TARGET` или каталог).  
+**1.33.0+:** + `challenge`, `independence`; VC (`verification_contract_ref`), `sp session start`, seals.  
+**Сессии:** `sp session start --role builder` (DEC-041) до кода; verifier/oracles/challenge — DEC-042.
+
+Канон STOP/solo: `depth_floor = max(thresholds)` — solo L2 может дать `tax_pass` и `stop_next: yes` одновременно.
+
 ## Запреты
 
 - Ставить `done` после «тесты зелёные», игнорируя module/app/eco / acceptance_ids

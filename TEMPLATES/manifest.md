@@ -38,6 +38,12 @@
 | `GEMINI.md` | pending |
 | `.eslintrc.js` | pending |
 | `eslint-plugin-local-rules` | pending |
+| assurance.enabled | false |
+| assurance.enabled_components | `["mutation"]` |
+| assurance.solo_mode | false |
+| assurance.budget.total_seconds | 900 |
+| assurance.budget.mutation_seconds | 600 |
+| assurance.over_budget | warn |
 
 ## Статус шагов — Greenfield (00–10b)
 

@@ -25,9 +25,12 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --help
 
 | Подкоманда | Смысл |
 |------------|--------|
-| `status [--json]` | MODE, `last_completed_step`, профиль, активные `spec-state/changes/*`, `done` без evidence, открытые intake, следующий шаг |
+| `status [--json]` | MODE, `last_completed_step`, профиль, активные changes, assurance (`tax_pass`, `assurance_depth`, `depth_floor`, `stop_next`) |
+| `session start --d Dxx --role builder\|verifier [--model id]` | Сессия агента (DEC-041 builder); пишется в `.sp/session.json` |
+| `oracles seal --d Dxx` | `evidence/Dxx.oracles.json` + producer verifier (DEC-042) |
+| `challenge seal --d Dxx` | `evidence/Dxx.challenge.json` (outcome через env `WD_CHALLENGE_*`) |
 | `intake "<запрос>" [--kind …] [--source chat\|issue\|doc]` | Создать `journal/intake/<YYYYMMDD-HHMM>-<slug>.md`: запрос цитатой, снимок состояния, классификация с обоснованием, `next:`. `--kind task` дополнительно пишет `<ID>-packet.md` из `TEMPLATES/spec-packet.md` |
-| `next` | `next:` последней открытой записи входа, иначе resume из MANIFEST |
+| `next [--json]` | Маршрут или `stop_next: yes` при `assurance_depth < depth_floor` (L2/L3, schema≥2) |
 | `decide "<решение>" [--intake id] [--adr ADR-000N]` | Создать `journal/decisions/DEC-###-<slug>.md` (один файл — одно решение), пересобрать индекс и связать с записью входа |
 | `close <intake-id> --ref <change-id\|Dxx\|DEC-###>` | Закрыть запись входа ссылкой на артефакт: для `DEC-###` запись должна существовать **и быть заполненной** |
 | `journal [--init] [--index] [--check [--strict]] [--list] [--limit N] [--migrate]` | Журнал проекта `journal/`: создать, пересобрать оглавление, проверить (дубли `DEC`, битые ссылки, дрейф индекса), показать, перенести старый журнал из `OUTPUT/` |
@@ -64,6 +67,9 @@ node witness-done/SEED/sp-tools/sp-verify.mjs --help
 | `--merge` | `progress` | Собрать `progress.md` из фрагментов (конфликт — по `updated_at`, равенство — отказ) |
 | `--check` | `progress` | Сверить `progress.md` с фрагментами; `exit 2` при расхождении или дубле |
 | `--lite` | `feedback` | Три вопроса вместо шести секций |
+| `--d` | `session`, `oracles`, `challenge` | Задание D для сессии/seal |
+| `--role` | `session start` | `builder` \| `verifier` |
+| `--model` | `session start` | Модель в session sidecar |
 | `--strict` | `doctor` | Предупреждения считать провалом (режим CI) |
 | `--staged` | `doctor` | Проверять только файлы в индексе git (режим pre-commit) |
 | `--offline` | `update` | Только кэш, без сети |

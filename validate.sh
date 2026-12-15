@@ -383,6 +383,18 @@ if grep -q -- '--batch' "$ROOT/SEED/sp-tools/sp-verify.mjs" \
 else
   fail "sp-verify missing batch ≤5"
 fi
+if node --input-type=module -e "
+import { GATE_NAMES } from './SEED/sp-tools/verify-gates/registry.mjs';
+import fs from 'node:fs';
+const h = fs.readFileSync('./SEED/sp-tools/sp-verify.mjs', 'utf8');
+for (const g of GATE_NAMES) {
+  if (!h.includes(\"'\" + g + \"'\") && !h.includes('\"' + g + '\"')) process.exit(1);
+}
+" 2>/dev/null; then
+  ok "verify-gates registry ≡ dispatch в sp-verify"
+else
+  fail "verify-gates registry не совпадает с sp-verify"
+fi
 # Гейты не должны быть декларацией: каждая заявленная проверка ищется в коде
 for pair in \
   'sp-verify.mjs:acceptanceThreshold:порог ACCEPTANCE в pre_ci' \

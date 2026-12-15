@@ -28,6 +28,19 @@ import { idOf, parseProgress } from './progress-lib.mjs';
 import { bindAcceptance, checkTestPlan, parseAcceptancePhrases } from './acceptance-bind.mjs';
 import { selectInvariants, waiverState } from './invariants-lib.mjs';
 import { PLAN_REL, checkPlan, executePlan, loadPlan } from './runtime-plan.mjs';
+import { GATE_NAMES, isKnownGate } from './verify-gates/registry.mjs';
+import { loadAssuranceManifest } from './assurance-manifest.mjs';
+import { loadVerifyCommands as loadVerifyCommandsLib } from './verify-commands-lib.mjs';
+import { computeAssuranceDepth, depthFloorForLevel } from './assurance-lib.mjs';
+import { readSession } from './session-lib.mjs';
+import { runAssurancePreCi } from './assurance-pre-ci.mjs';
+import { runIndependenceCheck } from './independence-lib.mjs';
+import { runChallengeGate } from './challenge-lib.mjs';
+import { runPropertiesGate } from './properties-lib.mjs';
+import { runMonitorsGate } from './monitors-lib.mjs';
+import { runSemanticJudge } from './semantic-judge-lib.mjs';
+import { buildAssuranceReport, writeAssuranceReport } from './assurance-report-lib.mjs';
+import { validateVcArtifact } from './vc-lib.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,8 +94,13 @@ function help() {
   console.log(`Usage:
   sp-verify.mjs --d D03 --gate pre_ci [--skip-commands] [--base <ref>]
   sp-verify.mjs --change <id> --gate change [--skip-commands]
+  sp-verify.mjs --gate <name>   # gates: ${GATE_NAMES.join(', ')}
+  sp-verify.mjs --verify-evidence OUTPUT/evidence/D03.json [--root .]
+
+  Common:
   sp-verify.mjs --gate d-prompt-quality [--batch N]
   sp-verify.mjs --gate acceptance [--d D03]     # связь «фраза ACCEPTANCE ↔ тест» + test-plan
+  sp-verify.mjs --gate mutation [--d D03]       # mutation score (L2/L3 + assurance.enabled)
   sp-verify.mjs --gate product-smoke [--skip-commands]
   sp-verify.mjs --gate runtime-plan            # статика плана: команды плана не исполняются
   sp-verify.mjs --gate runtime [--budget-min N] # подъём по плану + верификация + teardown
@@ -90,8 +108,8 @@ function help() {
   sp-verify.mjs --gate baseline [--root .]
   sp-verify.mjs --gate pre_release
   sp-verify.mjs --gate evidence-sync
-  sp-verify.mjs --verify-evidence OUTPUT/evidence/D03.json [--root .]
   sp-verify.mjs --gate spec-packet --intake <ID> [--root .]
+  sp-verify.mjs --gate independent | acceptance-challenge | properties | runtime-monitors | assurance | semantic-judge
 
   pre_ci (L1+): parses ## ACCEPTANCE → fit.acceptance_ids; L2/L3 require METHOD /path in app_contracts;
            проверяет связь «фраза ↔ тест» (@acceptance Axx.k, утверждение, не skip, файл в PRODUCES).
@@ -183,29 +201,12 @@ function runCmd(cmd, cwd) {
 }
 
 function loadVerifyCommands(outRoot) {
-  const p = path.join(outRoot, 'tooling', 'verify-commands.md');
-  const defaults = { lint: 'npm run lint', typecheck: 'npx tsc --noEmit', test: 'npm test' };
-  if (!fs.existsSync(p)) return defaults;
-  const t = fs.readFileSync(p, 'utf8');
-  /**
-   * Метка ищется только в начале строки (после списка/таблицы), значение — на той же строке.
-   * До v1.24 `[^`]+` переходил через перевод строки, и `grab('lint')` возвращал хвост
-   * следующей строки: гейт исполнял не ту команду, которую написали (DEC-024).
-   */
-  const grab = (label) => {
-    const inline = t.match(
-      new RegExp(`^[\\s|>*_-]*${label}\\s*(?:[:=]|\\|)\\s*\`([^\`\\n]+)\``, 'im'),
-    );
-    if (inline) return inline[1].trim();
-    const plain = t.match(new RegExp(`^[\\s|>*_-]*${label}\\s*(?:[:=]|\\|)\\s*([^\\n|]+)$`, 'im'));
-    return plain ? plain[1].trim() : null;
+  const picked = loadVerifyCommandsLib(outRoot);
+  return {
+    lint: picked.lint || 'npm run lint',
+    typecheck: picked.typecheck || 'npx tsc --noEmit',
+    test: picked.test || 'npm test',
   };
-  const picked = {};
-  for (const key of ['lint', 'typecheck', 'test']) {
-    const v = grab(key);
-    picked[key] = v || defaults[key];
-  }
-  return picked;
 }
 
 function checkDepsDone(outRoot, fitBlock) {
@@ -1152,12 +1153,42 @@ function verifyPreCi(args, outRoot) {
     }
   }
 
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const sess = readSession(args.root);
+  let fitAssurance = {};
+  let assuranceTaxOk = true;
+  if (assuranceCfg.enabled) {
+    const ar = runAssurancePreCi({
+      root: args.root,
+      outRoot,
+      d: args.d,
+      level,
+      promptText: prompt.text,
+      produces,
+      skipCommands: args.skipCommands,
+      assuranceCfg,
+      sess,
+    });
+    fitAssurance = ar.fitAssurance;
+    assuranceTaxOk = ar.taxComponentsOk;
+    for (const i of ar.issues) {
+      structural.issues.push(i);
+      console.error(i);
+    }
+    if (!assuranceTaxOk) structural.acceptance_ok = false;
+  }
+
   const tax_pass =
     required.every((s) => scopes[s]) &&
     producesOk &&
     structural.acceptance_ok &&
-    structural.issues.length === 0;
+    structural.issues.length === 0 &&
+    assuranceTaxOk;
+
+  const schema_version = assuranceCfg.enabled ? 2 : 1;
+
   const evidence = {
+    schema_version,
     d: args.d,
     level,
     gate: 'pre_ci',
@@ -1166,7 +1197,7 @@ function verifyPreCi(args, outRoot) {
     // иначе release не отличит проверенный акт от структурного (DEC-024).
     commands_skipped: Boolean(args.skipCommands || level === 'L0'),
     scopes,
-    fit: fitMeta,
+    fit: Object.keys(fitAssurance).length ? { ...fitMeta, assurance: fitAssurance } : fitMeta,
     commands,
     module: mod,
     app,
@@ -2452,8 +2483,168 @@ async function main() {
   }
   if (args.gate === 'self-audit') process.exit(verifySelfAudit(outRoot, args.root));
   if (args.gate === 'baseline') process.exit(verifyBaseline(args, outRoot));
-  console.error(`Unknown gate: ${args.gate}`);
+  if (args.gate === 'mutation') process.exit(verifyMutationGate(args, outRoot));
+  if (args.gate === 'acceptance-challenge') process.exit(verifyChallengeGate(args, outRoot));
+  if (args.gate === 'independent') process.exit(verifyIndependentGate(args, outRoot));
+  if (args.gate === 'properties') process.exit(verifyPropertiesGate(args, outRoot));
+  if (args.gate === 'runtime-monitors') process.exit(verifyMonitorsGate(args, outRoot));
+  if (args.gate === 'assurance') process.exit(verifyAssuranceGate(args, outRoot));
+  if (args.gate === 'semantic-judge') process.exit(verifySemanticJudgeGate(args, outRoot));
+  if (!isKnownGate(args.gate)) {
+    console.error(`Unknown gate: ${args.gate}`);
+    process.exit(1);
+  }
+  console.error(`Gate ${args.gate} is registered but not dispatched`);
   process.exit(1);
+}
+
+function verifyMutationGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required for mutation');
+    return 1;
+  }
+  const prompt = findPrompt(outRoot, args.d);
+  if (!prompt) return 2;
+  const tax = section(prompt.text, 'VERIFICATION_TAX');
+  const level = parseLevel(tax);
+  const produces = listProduces(prompt.text);
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const ar = runAssurancePreCi({
+    root: args.root,
+    outRoot,
+    d: args.d,
+    level,
+    promptText: prompt.text,
+    produces,
+    skipCommands: args.skipCommands,
+    assuranceCfg: { ...assuranceCfg, enabled: true, enabled_components: ['mutation'] },
+    sess: readSession(args.root),
+  });
+  console.log(JSON.stringify({ gate: 'mutation', mutation: ar.fitAssurance.mutation, issues: ar.issues }, null, 2));
+  return ar.fitAssurance.mutation?.ok ? 0 : 2;
+}
+
+function verifyAssuranceGate(args, outRoot) {
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  if (!args.d) {
+    const report = buildAssuranceReport(args.root, outRoot);
+    const written = writeAssuranceReport(outRoot, report);
+    console.log(JSON.stringify({ gate: 'assurance', assurance: assuranceCfg, report, written }, null, 2));
+    return 0;
+  }
+  const p = path.join(outRoot, 'evidence', `${args.d}.json`);
+  if (!fs.existsSync(p)) return 2;
+  const ev = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const depthInfo = computeAssuranceDepth(ev, assuranceCfg, assuranceCfg.enabled_components);
+  console.log(JSON.stringify({ gate: 'assurance', d: args.d, ...depthInfo }, null, 2));
+  return 0;
+}
+
+function verifyChallengeGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required');
+    return 1;
+  }
+  const prompt = findPrompt(outRoot, args.d);
+  if (!prompt) return 2;
+  const level = parseLevel(section(prompt.text, 'VERIFICATION_TAX'));
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const r = runChallengeGate({
+    root: args.root,
+    outRoot,
+    d: args.d,
+    level,
+    assuranceEnabled: assuranceCfg.enabled,
+    enabled: assuranceCfg.enabled_components.includes('challenge'),
+  });
+  console.log(JSON.stringify({ gate: 'acceptance-challenge', ...r }, null, 2));
+  return r.ok || r.skipped ? 0 : 2;
+}
+
+function verifyIndependentGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required');
+    return 1;
+  }
+  const prompt = findPrompt(outRoot, args.d);
+  if (!prompt) return 2;
+  const level = parseLevel(section(prompt.text, 'VERIFICATION_TAX'));
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const vc = validateVcArtifact(args.root, outRoot, prompt.text);
+  const r = runIndependenceCheck({
+    root: args.root,
+    outRoot,
+    d: args.d,
+    level,
+    promptText: prompt.text,
+    soloMode: assuranceCfg.solo_mode,
+    assuranceEnabled: assuranceCfg.enabled,
+    enabled: assuranceCfg.enabled_components.includes('independence'),
+  });
+  console.log(JSON.stringify({ gate: 'independent', vc, ...r }, null, 2));
+  return r.ok || r.skipped ? 0 : 2;
+}
+
+function verifyPropertiesGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required');
+    return 1;
+  }
+  const prompt = findPrompt(outRoot, args.d);
+  if (!prompt) return 2;
+  const level = parseLevel(section(prompt.text, 'VERIFICATION_TAX'));
+  const produces = listProduces(prompt.text);
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const r = runPropertiesGate({
+    root: args.root,
+    outRoot,
+    d: args.d,
+    level,
+    promptText: prompt.text,
+    produces,
+    skipCommands: args.skipCommands,
+    assuranceEnabled: assuranceCfg.enabled,
+    enabled: assuranceCfg.enabled_components.includes('properties'),
+  });
+  console.log(JSON.stringify({ gate: 'properties', ...r }, null, 2));
+  return r.ok || r.skipped ? 0 : 2;
+}
+
+function verifyMonitorsGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required');
+    return 1;
+  }
+  const prompt = findPrompt(outRoot, args.d);
+  if (!prompt) return 2;
+  const level = parseLevel(section(prompt.text, 'VERIFICATION_TAX'));
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const r = runMonitorsGate({
+    outRoot,
+    d: args.d,
+    level,
+    assuranceEnabled: assuranceCfg.enabled,
+    enabled: assuranceCfg.enabled_components.includes('monitors'),
+  });
+  console.log(JSON.stringify({ gate: 'runtime-monitors', ...r }, null, 2));
+  return r.ok || r.skipped ? 0 : 2;
+}
+
+function verifySemanticJudgeGate(args, outRoot) {
+  if (!args.d) {
+    console.error('--d required');
+    return 1;
+  }
+  const assuranceCfg = loadAssuranceManifest(outRoot);
+  const r = runSemanticJudge({
+    root: args.root,
+    outRoot,
+    d: args.d,
+    skipCommands: args.skipCommands,
+    assuranceEnabled: assuranceCfg.enabled,
+  });
+  console.log(JSON.stringify({ gate: 'semantic-judge', ...r }, null, 2));
+  return r.ok || r.skipped ? 0 : 2;
 }
 
 main().catch((e) => {
